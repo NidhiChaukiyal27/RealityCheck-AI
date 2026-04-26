@@ -1,6 +1,3 @@
-
-
-
 import streamlit as st
 import pickle
 import re
@@ -40,6 +37,28 @@ def preprocess(text):
     words = text.split()
     words = [w for w in words if w not in stop_words]
     return " ".join(words)
+
+# ---------------- CREDIBILITY SCORING ----------------
+
+def get_credibility(fake_prob, real_prob):
+    """
+    Returns (label, emoji, css_class, description, bar_color) based on confidence thresholds.
+    Fixes over-sensitive fake detection by adding an UNCERTAIN middle ground.
+    """
+    confidence = max(fake_prob, real_prob)
+
+    if real_prob >= 60:
+        return ("Likely Credible", "✅", "result-real",
+                "This article shows characteristics of credible reporting.", "#00ff88")
+    elif fake_prob >= 80:
+        return ("Low Credibility", "🔴", "result-fake",
+                "This article shows strong indicators of misinformation.", "#ff4444")
+    elif fake_prob >= 60:
+        return ("Unverified", "🟡", "result-uncertain",
+                "This article has some credibility concerns. Read with caution.", "#f0a500")
+    else:
+        return ("Uncertain", "🤔", "result-uncertain",
+                "Not enough signal to determine credibility. Verify with other sources.", "#888888")
 
 # ---------------- HUGGING FACE SUMMARIZATION ----------------
 
@@ -379,6 +398,13 @@ p, span, div { color: #e6edf3; }
     padding: 28px;
     text-align: center;
 }
+.result-uncertain {
+    background: linear-gradient(135deg,#f0a50015,#f0a50008);
+    border: 1px solid #f0a50044;
+    border-radius: 20px;
+    padding: 28px;
+    text-align: center;
+}
 
 .news-card {
     background: linear-gradient(135deg,#ffffff08,#ffffff04);
@@ -456,7 +482,7 @@ p, span, div { color: #e6edf3; }
 st.markdown("""
 <div class="hero">
     <div class="hero-badge">Machine Learning Powered • Real-time News • Free AI</div>
-    <div class="hero-title">Reality Check AI</div>
+    <div class="hero-title">RealityCheck AI</div>
     <div class="hero-subtitle">
         Fake News Detection • Daily News Feed • AI Summarization • News Reader
     </div>
@@ -521,24 +547,33 @@ with tab1:
                     fake_prob = round(probabilities[0] * 100, 2)
                     real_prob = round(probabilities[1] * 100, 2)
 
-                if prediction == 0:
-                    st.markdown("""
-                    <div class="result-fake">
-                        <h2>🚨 Fake News Detected</h2>
-                        <p>This article shows strong indicators of misinformation.</p>
+                label, emoji, css_class, desc, bar_color = get_credibility(fake_prob, real_prob)
+                confidence = max(fake_prob, real_prob)
+
+                st.markdown(f"""
+                <div class="{css_class}">
+                    <h2>{emoji} {label}</h2>
+                    <p>{desc}</p>
+                </div>
+                """, unsafe_allow_html=True)
+                st.progress(confidence / 100)
+                st.write(f"Confidence: **{confidence}%**")
+
+                # Credibility breakdown
+                st.markdown(f"""
+                <div style="display:flex;gap:10px;margin-top:10px">
+                    <div style="flex:1;background:#00ff8815;border:1px solid #00ff8830;
+                        border-radius:10px;padding:12px;text-align:center">
+                        <div style="font-size:18px;font-weight:800;color:#00ff88">{real_prob}%</div>
+                        <div style="font-size:11px;color:#8892a4">Credible Score</div>
                     </div>
-                    """, unsafe_allow_html=True)
-                    st.progress(fake_prob / 100)
-                    st.write(f"Confidence: **{fake_prob}%**")
-                else:
-                    st.markdown("""
-                    <div class="result-real">
-                        <h2>✅ Real News</h2>
-                        <p>This article appears to be legitimate.</p>
+                    <div style="flex:1;background:#ff444415;border:1px solid #ff444430;
+                        border-radius:10px;padding:12px;text-align:center">
+                        <div style="font-size:18px;font-weight:800;color:#ff4444">{fake_prob}%</div>
+                        <div style="font-size:11px;color:#8892a4">Misinformation Score</div>
                     </div>
-                    """, unsafe_allow_html=True)
-                    st.progress(real_prob / 100)
-                    st.write(f"Confidence: **{real_prob}%**")
+                </div>
+                """, unsafe_allow_html=True)
 
                 st.write("")
                 if st.button("✨ Summarize with AI", key="summarize_detected"):
@@ -677,14 +712,17 @@ with tab2:
             if st.session_state.get(f"show_fake_{idx}"):
                 chk = preprocess((title + " " + description)[:500])
                 vec = vectorizer.transform([chk])
-                pred = model.predict(vec)[0]
                 probs = model.predict_proba(vec)[0]
                 fp = round(probs[0]*100, 2)
                 rp = round(probs[1]*100, 2)
-                if pred == 0:
-                    st.error(f"🚨 Potentially Fake — Confidence: {fp}%")
+                label, emoji, css_class, desc, _ = get_credibility(fp, rp)
+                confidence = max(fp, rp)
+                if css_class == "result-real":
+                    st.success(f"{emoji} {label} — Credible Score: {rp}% | Misinfo Score: {fp}%")
+                elif css_class == "result-fake":
+                    st.error(f"{emoji} {label} — Credible Score: {rp}% | Misinfo Score: {fp}%")
                 else:
-                    st.success(f"✅ Appears Real — Confidence: {rp}%")
+                    st.warning(f"{emoji} {label} — Credible Score: {rp}% | Misinfo Score: {fp}%")
                 st.session_state[f"show_fake_{idx}"] = False
 
             st.markdown("<div style='height:2px'></div>", unsafe_allow_html=True)
@@ -695,33 +733,15 @@ with tab2:
 # ========================================================
 
 with tab3:
+    import streamlit.components.v1 as components
+
     st.write("")
     st.markdown("### 📖 News Reader")
-
-    # TTS JavaScript
-    st.markdown("""
-    <script>
-    var _tts = window.speechSynthesis;
-    var _utt = null;
-
-    function tts_play() {
-        var el = document.getElementById('reader-text');
-        if (!el) return;
-        if (_tts.paused) { _tts.resume(); return; }
-        if (_tts.speaking) { _tts.cancel(); }
-        _utt = new SpeechSynthesisUtterance(el.innerText);
-        _utt.rate = 0.92; _utt.pitch = 1.0; _utt.volume = 1.0;
-        _tts.speak(_utt);
-    }
-    function tts_pause() { if (_tts.speaking && !_tts.paused) _tts.pause(); }
-    function tts_stop()  { _tts.cancel(); }
-    </script>
-    """, unsafe_allow_html=True)
 
     article = st.session_state.get("reader_article", None)
 
     if article is None:
-        st.info("👆 Click **📖 Read** on any article in the News Feed tab, or paste text below.")
+        st.info("👆 Paste any article text below, or click **📖 Read** on articles in the News Feed tab.")
         st.write("")
         manual_title = st.text_input("Article Title (optional)", placeholder="Enter title...", key="reader_title")
         manual_text  = st.text_area("Paste Article Text", height=200, placeholder="Paste full article here...", key="reader_text")
@@ -739,50 +759,104 @@ with tab3:
             else:
                 st.warning("Please paste some article text first.")
     else:
+        art_content = article.get("content") or article.get("description") or ""
+        art_title   = article.get("title", "")
+        art_source  = article.get("source", "")
+        art_date    = article.get("date", "")
+
         r1, r2 = st.columns([2, 1])
 
         with r1:
             st.markdown(f"""
-            <div style="margin-bottom:6px"><span class="news-source">{article.get('source','')}</span></div>
-            <div style="font-size:26px;font-weight:800;color:white;line-height:1.3;margin-bottom:8px">{article.get('title','')}</div>
-            <div style="font-size:12px;color:#5a6478;margin-bottom:20px">🕐 {article.get('date','')}</div>
-            """, unsafe_allow_html=True)
-
-            # TTS Controls
-            st.markdown("""
-            <div style="display:flex;gap:10px;margin-bottom:20px;flex-wrap:wrap">
-                <button onclick="tts_play()" style="background:linear-gradient(135deg,#00d4ff,#7b2ff7);color:white;border:none;padding:10px 22px;border-radius:8px;cursor:pointer;font-weight:700;font-size:14px">▶ Play</button>
-                <button onclick="tts_pause()" style="background:#ffffff15;color:#e6edf3;border:1px solid #ffffff25;padding:10px 22px;border-radius:8px;cursor:pointer;font-weight:600;font-size:14px">⏸ Pause</button>
-                <button onclick="tts_stop()" style="background:#ffffff15;color:#e6edf3;border:1px solid #ffffff25;padding:10px 22px;border-radius:8px;cursor:pointer;font-weight:600;font-size:14px">⏹ Stop</button>
+            <div style="margin-bottom:6px">
+                <span style="font-size:11px;font-weight:700;letter-spacing:1.5px;color:#00d4ff;text-transform:uppercase">{art_source}</span>
             </div>
+            <div style="font-size:24px;font-weight:800;color:white;line-height:1.3;margin-bottom:8px">{art_title}</div>
+            <div style="font-size:12px;color:#5a6478;margin-bottom:16px">🕐 {art_date}</div>
             """, unsafe_allow_html=True)
 
-            content = article.get("content") or article.get("description") or ""
-
-            font_map = {"Small (14px)":"14px","Normal (16px)":"16px","Large (18px)":"18px","Extra Large (20px)":"20px"}
+            font_map = {"Small (14px)": "14px", "Normal (16px)": "16px", "Large (18px)": "18px", "Extra Large (20px)": "20px"}
             font_sel = st.selectbox("Font Size", list(font_map.keys()), index=1, key="reader_font")
             font_sz  = font_map[font_sel]
 
-            st.markdown(f"""
-            <div class="reader-content" style="font-size:{font_sz}" id="reader-text">{content}</div>
-            """, unsafe_allow_html=True)
+            safe_content = art_content.replace("<", "&lt;").replace(">", "&gt;")
+
+            tts_html = f"""<!DOCTYPE html>
+<html>
+<head>
+<style>
+* {{ margin:0; padding:0; box-sizing:border-box; font-family:Inter,sans-serif; }}
+body {{ background:#0d1117; color:#c9d1d9; padding:0; }}
+.controls {{ display:flex; gap:10px; margin-bottom:14px; flex-wrap:wrap; }}
+.btn {{ padding:10px 22px; border-radius:8px; border:none; cursor:pointer; font-weight:700; font-size:14px; transition:opacity 0.2s; }}
+.btn:hover {{ opacity:0.8; }}
+.btn-play  {{ background:linear-gradient(135deg,#00d4ff,#7b2ff7); color:white; }}
+.btn-pause {{ background:rgba(255,255,255,0.1); color:#e6edf3; border:1px solid rgba(255,255,255,0.15) !important; }}
+.btn-stop  {{ background:rgba(255,255,255,0.1); color:#e6edf3; border:1px solid rgba(255,255,255,0.15) !important; }}
+.status {{ font-size:12px; color:#5a6478; margin-bottom:12px; height:18px; }}
+.status.playing {{ color:#00d4aa; }}
+.status.paused  {{ color:#f0a500; }}
+.article-box {{ background:#111827; border:1px solid rgba(255,255,255,0.08); border-radius:14px; padding:22px 26px; max-height:360px; overflow-y:auto; font-size:{font_sz}; line-height:1.9; color:#c9d1d9; }}
+.article-box::-webkit-scrollbar {{ width:6px; }}
+.article-box::-webkit-scrollbar-thumb {{ background:rgba(255,255,255,0.12); border-radius:3px; }}
+</style>
+</head>
+<body>
+<div class="controls">
+  <button class="btn btn-play"  onclick="ttsPlay()">&#9654; Play</button>
+  <button class="btn btn-pause" onclick="ttsPause()">&#9646;&#9646; Pause</button>
+  <button class="btn btn-stop"  onclick="ttsStop()">&#9632; Stop</button>
+</div>
+<div class="status" id="st">Ready to read</div>
+<div class="article-box" id="txt">{safe_content}</div>
+<script>
+var syn = window.speechSynthesis;
+var utt = null;
+var el  = document.getElementById('st');
+function setS(m,c){{ el.textContent=m; el.className='status '+(c||''); }}
+function ttsPlay(){{
+  if(syn.paused){{ syn.resume(); setS('Playing...','playing'); return; }}
+  if(syn.speaking) syn.cancel();
+  var t = document.getElementById('txt').innerText;
+  if(!t.trim()){{ setS('No text.',''); return; }}
+  utt = new SpeechSynthesisUtterance(t);
+  utt.rate=0.92; utt.pitch=1.0; utt.volume=1.0;
+  utt.onstart =function(){{ setS('Reading aloud...','playing'); }};
+  utt.onpause =function(){{ setS('Paused','paused'); }};
+  utt.onresume=function(){{ setS('Playing...','playing'); }};
+  utt.onend   =function(){{ setS('Finished reading',''); }};
+  utt.onerror =function(e){{ setS('Error: '+e.error,''); }};
+  syn.speak(utt);
+  setS('Starting...','playing');
+}}
+function ttsPause(){{ if(syn.speaking&&!syn.paused){{ syn.pause(); setS('Paused','paused'); }} }}
+function ttsStop(){{ syn.cancel(); setS('Stopped',''); }}
+window.addEventListener('beforeunload',function(){{ syn.cancel(); }});
+</script>
+</body></html>"""
+
+            components.html(tts_html, height=490, scrolling=False)
 
             st.write("")
             rc1, rc2 = st.columns(2)
             with rc1:
-                if st.button("🔍 Check if Fake", key="reader_fake"):
-                    chk = preprocess((article.get("title","") + " " + content)[:600])
-                    vec = vectorizer.transform([chk])
-                    pred = model.predict(vec)[0]
-                    probs = model.predict_proba(vec)[0]
-                    if pred == 0:
-                        st.error(f"🚨 Potentially Fake — Confidence: {round(probs[0]*100,2)}%")
+                if st.button("🔍 Check Credibility", key="reader_fake"):
+                    chk  = preprocess((art_title + " " + art_content)[:600])
+                    vec  = vectorizer.transform([chk])
+                    probs= model.predict_proba(vec)[0]
+                    fp = round(probs[0]*100, 2)
+                    rp = round(probs[1]*100, 2)
+                    label, emoji, css_class, desc, _ = get_credibility(fp, rp)
+                    if css_class == "result-real":
+                        st.success(f"{emoji} {label} — Credible: {rp}% | Misinfo: {fp}%")
+                    elif css_class == "result-fake":
+                        st.error(f"{emoji} {label} — Credible: {rp}% | Misinfo: {fp}%")
                     else:
-                        st.success(f"✅ Appears Legitimate — Confidence: {round(probs[1]*100,2)}%")
+                        st.warning(f"{emoji} {label} — Credible: {rp}% | Misinfo: {fp}%")
             with rc2:
                 if st.button("✕ Clear Article", key="clear_reader"):
                     del st.session_state["reader_article"]
-                    for k in ["reader_summary","reader_check_result"]:
+                    for k in ["reader_summary", "reader_check_result"]:
                         st.session_state.pop(k, None)
                     st.rerun()
 
@@ -790,19 +864,20 @@ with tab3:
             st.markdown("### ✨ AI Summary")
             if st.button("Generate Summary", key="reader_summary_btn"):
                 with st.spinner("Summarizing via HuggingFace..."):
-                    s = summarize_with_hf(content, article.get("title",""))
+                    s = summarize_with_hf(art_content, art_title)
                 st.session_state["reader_summary"] = s or "Summary unavailable. Add HF_API_KEY to .streamlit/secrets.toml"
 
             if "reader_summary" in st.session_state:
                 st.markdown(f"""
                 <div class="summary-box">
                     <div class="summary-title">✨ Key Points</div>
-                    {st.session_state['reader_summary'].replace(chr(10), '<br>')}
+                    {st.session_state["reader_summary"].replace(chr(10), "<br>")}
                 </div>
                 """, unsafe_allow_html=True)
             else:
                 st.markdown("""
-                <div style="background:#ffffff06;border:1px solid #ffffff15;border-radius:14px;padding:20px;text-align:center;color:#5a6478;font-size:14px">
+                <div style="background:#ffffff06;border:1px solid #ffffff15;border-radius:14px;
+                    padding:20px;text-align:center;color:#5a6478;font-size:14px">
                     Click "Generate Summary" for AI-powered key points.
                 </div>
                 """, unsafe_allow_html=True)
@@ -810,11 +885,14 @@ with tab3:
             st.write("")
             st.markdown("### 🎛️ Reader Guide")
             st.markdown("""
-            <div style="background:#ffffff06;border:1px solid #ffffff15;border-radius:12px;padding:16px;font-size:13px;color:#9aa4b2">
-                <p><strong style='color:#00d4ff'>▶ Play</strong> — Start text-to-speech</p>
-                <p><strong style='color:#c084fc'>⏸ Pause</strong> — Pause reading</p>
-                <p><strong style='color:#8892a4'>⏹ Stop</strong> — Stop and reset</p>
-                <p style='margin-top:8px;font-size:12px;color:#5a6478'>TTS works best in Chrome & Edge browsers.</p>
+            <div style="background:#ffffff06;border:1px solid #ffffff15;border-radius:12px;
+                padding:16px;font-size:13px;color:#9aa4b2">
+                <p><strong style="color:#00d4ff">▶ Play</strong> — Start reading aloud</p>
+                <p><strong style="color:#f0a500">⏸ Pause</strong> — Pause at current position</p>
+                <p><strong style="color:#8892a4">⏹ Stop</strong> — Stop and reset</p>
+                <p style="margin-top:10px;font-size:12px;color:#5a6478">
+                    Works best in Chrome and Edge browsers.
+                </p>
             </div>
             """, unsafe_allow_html=True)
 
